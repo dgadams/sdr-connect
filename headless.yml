@@ -2,7 +2,7 @@ name: headless
 services:
   headless:
     container_name: headless
-    image: dgadams/sdrconnect
+    image: dgadams/sdrconnect:headless
     restart: unless-stopped
     ports:
       - 5454:5454
@@ -15,6 +15,3 @@ services:
     security_opt:
       - no-new-privileges:true
    
-    command: 
-      - "/sdr/SDRconnect_headless"
-      - "--websocket_port=5454"
