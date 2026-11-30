@@ -18,26 +18,25 @@ FROM debian:trixie-slim AS install
 
 WORKDIR /sdr
 
-RUN apt-get -yq update && apt-get -yq install --no-install-recommends \
-        libusb-1.0-0 libasound2t64 libuuid1 libudev1 libmp3lame0 busybox \
-        curl ca-certificates sudo \
-    && rm -rf /var/lib/apt/lists/*
-
 RUN <<'EOR'
-set -e
-mkdir -p \
-    /etc/udev/rules.d \
-    /usr/share/applications \
-    /usr/share/icons/hicolor/64x64/apps
-useradd -m builder
-echo "builder ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/builder
-BASE="https://sdrplay.com"
-SCRIPT="/software/install.sh"
-su - builder -c \
-    "curl -fsSL ${BASE}${SCRIPT} | ACCEPTLICENSE=1 NOTSUPPORTED=1 bash"
-cp -a /opt/sdrconnect/. /sdr/
-chmod -R a+rX /sdr
-chown -R 1000:1000 /sdr
+    set -e
+    apt-get -yq update && apt-get -yq install --no-install-recommends \
+        busybox curl ca-certificates sudo \
+        libusb-1.0-0 libasound2t64 libuuid1 libudev1 libmp3lame0
+
+    mkdir -p \
+        /etc/udev/rules.d \
+        /usr/share/applications \
+        /usr/share/icons/hicolor/64x64/apps
+    useradd -m builder
+    echo "builder ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/builder
+    BASE="https://sdrplay.com"
+    SCRIPT="/software/install.sh"
+    su - builder -c \
+        "curl -fsSL ${BASE}${SCRIPT} | ACCEPTLICENSE=1 NOTSUPPORTED=1 bash"
+    cp -a /opt/sdrconnect/. /sdr/
+    chmod -R a+rX /sdr
+    chown -R 1000:1000 /sdr
 EOR
 
 ENV OUT=/out
@@ -94,17 +93,17 @@ RUN <<'EOR'
         fi
     }
 
+    # The app binaries are only copied in by the final stages, so stage
+    # them temporarily to check them against the same library set.
+    cp /sdr/SDRconnect* $OUT/sdr/
+
     check /usr/bin/busybox
 
-    for f in $(find $OUT/sdr /sdr/SDRconnect* \
-               -type f \( -executable -o -name '*.so*' \)); do
-        if [[ "$f" == $OUT/* ]]; then
-            check "${f#$OUT}"
-        else
-            chroot $OUT /lib64/ld-linux-x86-64.so.2 --list \
-                < "$f" >/dev/null 2>&1 || true
-        fi
+    for f in $(find $OUT/sdr -type f \( -executable -o -name '*.so*' \)); do
+        check "${f#$OUT}"
     done
+
+    rm -f $OUT/sdr/SDRconnect*
 EOR
 
 #######################################################################
