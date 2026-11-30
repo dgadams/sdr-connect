@@ -16,14 +16,16 @@
 #######################################################################
 FROM debian:trixie-slim AS install
 
-WORKDIR /sdr
-
 RUN <<'EOR'
     set -e
+
+#   Get depenencies
     apt-get -yq update && apt-get -yq install --no-install-recommends \
         busybox curl ca-certificates sudo \
         libusb-1.0-0 libasound2t64 libuuid1 libudev1 libmp3lame0
 
+#   create directories & a user for the downloaded install.sh script
+#   Making install see what it expects
     mkdir -p \
         /etc/udev/rules.d \
         /usr/share/applications \
@@ -34,11 +36,10 @@ RUN <<'EOR'
     SCRIPT="/software/install.sh"
     su - builder -c \
         "curl -fsSL ${BASE}${SCRIPT} | ACCEPTLICENSE=1 NOTSUPPORTED=1 bash"
-    cp -a /opt/sdrconnect/. /sdr/
-    chmod -R a+rX /sdr
-    chown -R 1000:1000 /sdr
+    chmod -R a+rX /opt/sdrconnect
 EOR
 
+# Now we build our rootfs in /out
 ENV OUT=/out
 
 RUN <<'EOR'
@@ -55,9 +56,9 @@ RUN <<'EOR'
 
     # Shared native libraries used by both binaries
     APP=(
-        sdr/swig* sdr/libSystem*
+        opt/sdrconnect/swig* opt/sdrconnect/libSystem*
     )
-    [[ ${#APP[@]} -gt 0 ]] || { echo "Missing native libs in /sdr"; exit 1; }
+    [[ ${#APP[@]} -gt 0 ]] || { echo "Missing native libs in /opt"; exit 1; }
 
     LIBS=(
         usr/lib/*-linux-gnu/{libc.,libm.,libdl.,librt.,libpthread.,libresolv.}*
@@ -67,7 +68,8 @@ RUN <<'EOR'
         usr/lib/*-linux-gnu/{libasound,libmp3,libuuid}*
     )
 
-    cp -a --parents -t $OUT "${APP[@]}" "${LIBS[@]}" usr/bin/busybox
+    cp -a -t $OUT/sdr "${APP[@]}"
+    cp -a --parents -t $OUT "${LIBS[@]}" usr/bin/busybox
 
     /usr/bin/busybox --install -s $OUT/usr/bin
     cp -L --parents /lib64/ld-linux-x86-64.so.2 $OUT
@@ -93,17 +95,11 @@ RUN <<'EOR'
         fi
     }
 
-    # The app binaries are only copied in by the final stages, so stage
-    # them temporarily to check them against the same library set.
-    cp /sdr/SDRconnect* $OUT/sdr/
-
     check /usr/bin/busybox
 
     for f in $(find $OUT/sdr -type f \( -executable -o -name '*.so*' \)); do
         check "${f#$OUT}"
     done
-
-    rm -f $OUT/sdr/SDRconnect*
 EOR
 
 #######################################################################
@@ -120,8 +116,11 @@ ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
 # Stage 2b: Headless WebSocket server image (port 5454)
 #######################################################################
 FROM base AS headless
-COPY --from=install --chown=1000:1000 /sdr/SDRconnect_headless /sdr/
+COPY --from=install --chown=1000:1000 \
+    /opt/sdrconnect/SDRconnect_headless /sdr/
+
 ENTRYPOINT ["/sdr/SDRconnect_headless"]
+
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
   CMD pidof SDRconnect_headless >/dev/null \
       && nc -w 2 127.0.0.1 5454 </dev/null || exit 1
@@ -130,8 +129,11 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
 # Stage 2c: Server image (port 50000)
 #######################################################################
 FROM base AS server
-COPY --from=install --chown=1000:1000 /sdr/SDRconnect /sdr/
+COPY --from=install --chown=1000:1000 /opt/sdrconnect/SDRconnect /sdr/
+
 ENTRYPOINT ["/sdr/SDRconnect", "--server"]
+
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
   CMD pidof SDRconnect >/dev/null \
       && nc -w 2 127.0.0.1 50000 </dev/null || exit 1
+      
